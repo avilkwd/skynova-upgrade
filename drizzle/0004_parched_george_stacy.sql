@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `customer_search_fields` text;

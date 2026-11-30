@@ -4,11 +4,11 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import ts from 'typescript';
 const sqlite=new DatabaseSync(':memory:');
-for(const file of ['0000_white_starjammers.sql','0001_clever_sprite.sql','0002_ancient_major_mapleleaf.sql','0003_clear_blazing_skull.sql']) sqlite.exec(readFileSync(new URL('../drizzle/'+file,import.meta.url),'utf8'));
+for(const file of ['0000_white_starjammers.sql','0001_clever_sprite.sql','0002_ancient_major_mapleleaf.sql','0003_clear_blazing_skull.sql','0004_parched_george_stacy.sql']) sqlite.exec(readFileSync(new URL('../drizzle/'+file,import.meta.url),'utf8'));
 const adapter={prepare(sql){let args=[];return {bind(...values){args=values;return this},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:Number(r.changes)}}}}}};
 adapter.batch=async statements=>{sqlite.exec('BEGIN');try{const results=[];for(const statement of statements)results.push(await statement.run());sqlite.exec('COMMIT');return results;}catch(error){sqlite.exec('ROLLBACK');throw error;}};
 globalThis.__shopTestEnv={DB:adapter};
-const source=readFileSync(new URL('../app/api/shop/route.ts',import.meta.url),'utf8').replace("import { env } from 'cloudflare:workers';","const env = globalThis.__shopTestEnv;").replace("'../../../lib/core.mjs'",JSON.stringify(new URL('../lib/core.mjs',import.meta.url).href));
+const source=readFileSync(new URL('../app/api/shop/route.ts',import.meta.url),'utf8').replace("import { env } from 'cloudflare:workers';","const env = globalThis.__shopTestEnv;").replace("'../../../lib/core.mjs'",JSON.stringify(new URL('../lib/core.mjs',import.meta.url).href)).replace("'../../../lib/customer-search.mjs'",JSON.stringify(new URL('../lib/customer-search.mjs',import.meta.url).href));
 const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
 const {GET,POST}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const base='http://localhost';
@@ -160,4 +160,19 @@ test('payment audit and edit roll back together if the update fails',async()=>{
  const f=await actionFixture(10000);await request({action:'payment',jobId:f.id,amountCents:2000,date:'2026-11-25',method:'Cash'});const p=(await get('job='+f.id)).payments[0];
  sqlite.exec("CREATE TEMP TRIGGER fail_payment_edit BEFORE UPDATE ON payments WHEN NEW.note='Forced rollback' BEGIN SELECT RAISE(ABORT,'Local test failure'); END");
  try{const r=await request({action:'payment_edit',id:p.id,jobId:f.id,revision:p.revision,amountCents:1000,date:'2026-11-25',method:'Cash',note:'Forced rollback'});assert.equal(r.status,500);assert.equal((await fresh(f.id)).paid_cents,2000);assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM payment_changes WHERE payment_id=?').get(p.id).n,0);}finally{sqlite.exec('DROP TRIGGER fail_payment_edit')}
+});
+
+test('shop search preferences persist, reject duplicate/invalid fields, and survive older settings requests',async()=>{
+ const searchFields={customer:['phone','email'],vehicle:['plate','vin']};
+ const settings={action:'settings',name:'Picker Preferences Shop',taxRate:'6.625'};
+ assert.equal((await request({...settings,searchFields})).status,200);
+ assert.deepEqual(JSON.parse((await get()).settings.customer_search_fields),searchFields);
+ assert.equal((await request({...settings,name:'Renamed shop'})).status,200);
+ assert.deepEqual(JSON.parse((await get()).settings.customer_search_fields),searchFields);
+ for(const invalid of [{customer:['name','name'],vehicle:['make','model']},{customer:['name','phone'],vehicle:['phone','model']},{customer:['name'],vehicle:['plate','vin']},{customer:['phone','email'],vehicle:['vin','vin']}]){
+  const result=await request({...settings,searchFields:invalid});assert.equal(result.status,400);
+  assert.deepEqual(JSON.parse((await get()).settings.customer_search_fields),searchFields);
+ }
+ const backup=await (await fetch(base+'/api/shop?backup=1')).json();
+ assert.deepEqual(JSON.parse(backup.settings.find(row=>row.id==='shop').customer_search_fields),searchFields);
 });
