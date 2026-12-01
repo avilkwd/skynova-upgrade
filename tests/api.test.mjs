@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import ts from 'typescript';
 const sqlite=new DatabaseSync(':memory:');
-for(const file of ['0000_white_starjammers.sql','0001_clever_sprite.sql','0002_ancient_major_mapleleaf.sql','0003_clear_blazing_skull.sql','0004_parched_george_stacy.sql']) sqlite.exec(readFileSync(new URL('../drizzle/'+file,import.meta.url),'utf8'));
+for(const file of ['0000_white_starjammers.sql','0001_clever_sprite.sql','0002_ancient_major_mapleleaf.sql','0003_clear_blazing_skull.sql','0004_parched_george_stacy.sql','0005_needy_mandroid.sql']) sqlite.exec(readFileSync(new URL('../drizzle/'+file,import.meta.url),'utf8'));
 const adapter={prepare(sql){let args=[];return {bind(...values){args=values;return this},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:Number(r.changes)}}}}}};
 adapter.batch=async statements=>{sqlite.exec('BEGIN');try{const results=[];for(const statement of statements)results.push(await statement.run());sqlite.exec('COMMIT');return results;}catch(error){sqlite.exec('ROLLBACK');throw error;}};
 globalThis.__shopTestEnv={DB:adapter};
 const source=readFileSync(new URL('../app/api/shop/route.ts',import.meta.url),'utf8').replace("import { env } from 'cloudflare:workers';","const env = globalThis.__shopTestEnv;").replace("'../../../lib/core.mjs'",JSON.stringify(new URL('../lib/core.mjs',import.meta.url).href)).replace("'../../../lib/customer-search.mjs'",JSON.stringify(new URL('../lib/customer-search.mjs',import.meta.url).href));
-const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const warrantySource=source.replace("'../../../lib/warranties.mjs'",JSON.stringify(new URL('../lib/warranties.mjs',import.meta.url).href));
+const compiled=ts.transpileModule(warrantySource,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
 const {GET,POST}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const base='http://localhost';
 async function fetch(url,options={}){const req=new Request(url,options);return options.method==='POST'?POST(req):GET(req)}
@@ -175,4 +176,22 @@ test('shop search preferences persist, reject duplicate/invalid fields, and surv
  }
  const backup=await (await fetch(base+'/api/shop?backup=1')).json();
  assert.deepEqual(JSON.parse(backup.settings.find(row=>row.id==='shop').customer_search_fields),searchFields);
+});
+
+test('multiple warranty options and per-line snapshots persist across settings edits and invoice reopening',async()=>{
+ const part={id:'parts-test',title:'Parts coverage',text:'Test parts coverage wording.',scope:'Part'};
+ const labor={id:'labor-test',title:'Labor coverage',text:'Test labor coverage wording.',scope:'Labor'};
+ const settings={action:'settings',name:'Warranty QA',taxRate:6.625,warranties:[part,labor]};
+ assert.equal((await request(settings)).status,200);assert.equal(JSON.parse((await get()).settings.warranties).length,2);
+ const c=await request({action:'customer',name:'Warranty Customer',phone:'7325550199',vehicle:{make:'Toyota',model:'Camry'}});
+ const payload={action:'job',customerId:c.id,vehicleId:c.vehicleId,kind:'Invoice',status:'Draft',date:'2026-12-01',title:'Warranty check',taxRate:6.625,items:[{type:'Part',description:'Brake pads',quantity:1,rateCents:10000,taxable:true,warranty:part},{type:'Labor',description:'Install pads',quantity:1,rateCents:5000,taxable:false,warranty:labor}]};
+ const saved=await request(payload);assert.equal(saved.status,200);let doc=(await get('job='+saved.id)).job;assert.deepEqual(doc.items.map(i=>i.warranty),[part,labor]);assert.equal(doc.total_cents,15663);
+ assert.equal((await request({...settings,warranties:[{...part,text:'New future wording.'}]})).status,200);
+ doc=(await get('job='+saved.id)).job;assert.equal(doc.items[0].warranty.text,part.text);assert.equal(doc.items[1].warranty.text,labor.text);
+ assert.equal((await request({...payload,id:saved.id,revision:doc.revision,title:'Edited title'})).status,200);
+ doc=(await get('job='+saved.id)).job;assert.equal(doc.items[0].warranty.text,part.text);
+ assert.equal((await request({...payload,items:[{...payload.items[0],warranty:labor}]})).status,400);
+ assert.equal((await request({...settings,warranties:[{...part,text:''}]})).status,400);
+ assert.equal((await request({action:'settings',name:'Legacy client',taxRate:0})).status,200);assert.equal(JSON.parse((await get()).settings.warranties)[0].text,'New future wording.');
+ const backup=await (await fetch(base+'/api/shop?backup=1')).json();assert.equal(JSON.parse(backup.jobs.find(j=>j.id===saved.id).items)[1].warranty.text,labor.text);
 });

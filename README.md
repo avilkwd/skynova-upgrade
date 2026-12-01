@@ -54,3 +54,5 @@ npm run build
 Schema: `db/schema.ts`; append migrations with `npm run db:generate`. UI: `app/page.tsx`, `app/shop-documents.tsx`, and `app/globals.css`. API: `app/api/shop/route.ts`. Money and validation: `lib/core.mjs`.
 
 The checked-in `.openai/hosting.json` identifies the hosted Site. Build output and local database state are ignored. Publish through the Sites version/deployment workflow, preserving that identity and private access policy. Source is also mirrored into this GitHub repository.
+
+Warranty options: Add named warranty wording in **Settings → Warranty options**, choosing Parts, Labor, or Parts & Labor. Each invoice/estimate line has a Warranty dropdown. Selected terms are saved with the line, numbered and listed at the bottom of previews, printed invoices and PDFs. Reused terms share a reference number. Editing/removing an option affects future selections; existing documents retain their selected wording, including when reopened. None leaves a line without a warranty reference.

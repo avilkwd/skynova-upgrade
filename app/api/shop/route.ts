@@ -1,3 +1,4 @@
+import {normalizeWarranties} from '../../../lib/warranties.mjs';
 import { env } from 'cloudflare:workers';
 import { calculate, required, optional, date, integer, searchTerms, like, vehicleValues, taxMillis, InputError } from '../../../lib/core.mjs';
 import { validatePickerFields } from '../../../lib/customer-search.mjs';
@@ -134,8 +135,9 @@ export async function POST(req:Request){try{
       return response({ok:true,revision:revision+1});}
     case 'settings':{
       const millis=b.taxRate==null?integer(b.taxBps,'tax rate',0,2500)*10:taxMillis(b.taxRate);
+      let warranties=null;if(b.warranties!=null){try{warranties=JSON.stringify(normalizeWarranties(b.warranties));}catch(e:any){throw new InputError(e.message);}}
       let fields=null;if(b.searchFields!=null){try{fields=JSON.stringify(validatePickerFields(b.searchFields));}catch(e:any){throw new InputError(e.message);}}
-      await d.prepare("INSERT INTO settings(id,name,phone,address,email,terms,tax_bps,tax_millis,customer_search_fields) VALUES('shop',?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,phone=excluded.phone,address=excluded.address,email=excluded.email,terms=excluded.terms,tax_bps=excluded.tax_bps,tax_millis=excluded.tax_millis,customer_search_fields=COALESCE(excluded.customer_search_fields,settings.customer_search_fields)").bind(required(b.name,'Shop name'),optional(b.phone,50),optional(b.address,500),optional(b.email,200),optional(b.terms),Math.round(millis/10),millis,fields).run();return response({ok:true});}
+      await d.prepare("INSERT INTO settings(id,name,phone,address,email,terms,tax_bps,tax_millis,customer_search_fields,warranties) VALUES('shop',?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,phone=excluded.phone,address=excluded.address,email=excluded.email,terms=excluded.terms,tax_bps=excluded.tax_bps,tax_millis=excluded.tax_millis,customer_search_fields=COALESCE(excluded.customer_search_fields,settings.customer_search_fields),warranties=COALESCE(excluded.warranties,settings.warranties)").bind(required(b.name,'Shop name'),optional(b.phone,50),optional(b.address,500),optional(b.email,200),optional(b.terms),Math.round(millis/10),millis,fields,warranties).run();return response({ok:true});}
     default:throw new InputError('Unknown action.');
   }
 }catch(e:any){return response({error:e instanceof InputError?e.message:e instanceof SyntaxError?'Invalid request.':'Could not save. Please try again.'},e instanceof InputError||e instanceof SyntaxError?400:500);}}
